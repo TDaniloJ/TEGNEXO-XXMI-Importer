@@ -1,4 +1,4 @@
-bl_info={'name':'TEGNEXO XXMI Importer','author':'TEGNEXO','version':(0,1,0),'blender':(4,2,0),'location':'File > Import / View3D > Sidebar > TEGNEXO','category':'Import-Export'}
+bl_info={'name':'TEGNEXO XXMI Importer','author':'TEGNEXO','version':(0,2,0),'blender':(4,2,0),'location':'File > Import / View3D > Sidebar > TEGNEXO','category':'Import-Export'}
 import bpy, re, struct, math
 from pathlib import Path
 from bpy_extras.io_utils import ImportHelper
@@ -17,7 +17,8 @@ def fields(lines):
 def plan(path):
     sections=parse(path); resources={k:fields(v) for k,v in sections.items() if k.startswith('resource')}; result=[]; warnings=[]
     for key,r in resources.items():
-        if not key.endswith('position') or r.get('stride')!='40': continue
+        if not key.endswith('position'): continue
+        if r.get('stride')!='40': warnings.append(key+': unsupported position stride '+str(r.get('stride'))); continue
         prefix=key[:-8]; uv=resources.get(prefix+'texcoord',{}); blend=resources.get(prefix+'blend',{})
         if uv.get('stride')!='20' or blend.get('stride')!='32': warnings.append(prefix+': unsupported layout'); continue
         for ik,ir in resources.items():
@@ -37,12 +38,49 @@ def plan(path):
             result.append((prefix,ik,r,uv,blend,ir,draws))
     return result,warnings,resources
 
+def resolve_path(value):
+    path=Path(bpy.path.abspath(value))
+    if path.is_dir():
+        candidates=[p for p in sorted(path.glob('*.ini')) if plan(p)[0]]
+        if len(candidates)!=1: raise ValueError(f'Folder has {len(candidates)} supported INIs; select one explicitly.')
+        return candidates[0]
+    if not path.is_file(): raise ValueError('Select an existing INI or mod folder.')
+    return path
+
+def analyze(path):
+    jobs,warnings,res=plan(path)
+    lines=[f'TEGNEXO XXMI Importer 0.2.0 | {path.name}',f'Supported index resources: {len(jobs)}']
+    for key,r in res.items():
+        if 'filename' in r:
+            p=path.parent/r['filename'].replace(chr(92),'/')
+            if not p.is_file(): warnings.append('Missing: '+r['filename'])
+    for prefix,ik,p,u,b,ir,draws in jobs:
+        counts=[]
+        for r,stride in ((p,40),(u,20),(b,32),(ir,4 if ir['format'].upper().endswith('R32_UINT') else 2)):
+            f=path.parent/r['filename'].replace(chr(92),'/')
+            if not f.is_file(): counts.append(-1); continue
+            n=f.stat().st_size
+            if n%stride: warnings.append('Misaligned buffer: '+f.name)
+            counts.append(n//stride)
+        if len(set(counts[:3]))!=1: warnings.append('Vertex count mismatch: '+prefix)
+        lines.append(f'{ik}: {counts[0]} vertices, {counts[3]} indices, {len(draws)} draw ranges')
+        for label,count,start,base in draws:
+            if start+count>counts[3] or count%3: warnings.append('Invalid draw range: '+label)
+    if not jobs: warnings.append('No supported 40/20/32 layout found.')
+    lines.extend(['','Warnings:']+warnings+['','Skeleton and original meshes are not recovered.'])
+    return '\n'.join(lines),len(warnings)
+
+def report_text(message):
+    t=bpy.data.texts.get('TEGNEXO Import Report') or bpy.data.texts.new('TEGNEXO Import Report')
+    t.clear(); t.write(message)
+
 def load(path,context,options):
     jobs,warnings,res=plan(path)
     if not jobs: raise ValueError('No supported split-buffer resources found (40/20/32).')
     root=path.parent; prepared=[]
     def read(r,fmt): return list(struct.iter_unpack(fmt,(root/r['filename'].replace('\\','/')).read_bytes()))
     for prefix,ik,p,u,b,ir,draws in jobs:
+        if options.component_filter and options.component_filter.lower() not in ik.lower(): continue
         pos=read(p,'<10f'); uv=read(u,'<4B8e'); blend=read(b,'<4f4I')
         if not len(pos)==len(uv)==len(blend): raise ValueError('Buffer length mismatch: '+prefix)
         raw=[x[0] for x in read(ir,'<I' if ir['format'].upper().endswith('R32_UINT') else '<H')]
@@ -52,6 +90,7 @@ def load(path,context,options):
             used=sorted(set(ids))
             if any(not all(math.isfinite(x) for x in pos[v][:3]) for v in used): raise ValueError('Invalid position: '+label)
             prepared.append((prefix,ik,label,start,ids,used,pos,uv,blend))
+    if not prepared: raise ValueError('No matching components.')
     main=bpy.data.collections.new(path.stem+' - XXMI'); context.scene.collection.children.link(main)
     mat=bpy.data.materials.new(path.stem+' Diffuse'); mat.use_nodes=True
     if options.textures:
@@ -60,6 +99,7 @@ def load(path,context,options):
         if candidates:
             try:
                 node=mat.node_tree.nodes.new('ShaderNodeTexImage'); node.image=bpy.data.images.load(str(root/candidates[0].replace('\\','/')),check_existing=True); mat.node_tree.links.new(node.outputs['Color'],mat.node_tree.nodes.get('Principled BSDF').inputs['Base Color'])
+                if options.pack_textures: node.image.pack()
             except Exception as e: warnings.append('Texture: '+str(e))
     collections={}; labels=set()
     for prefix,ik,label,start,ids,used,pos,uv,blend in prepared:
@@ -96,20 +136,45 @@ class TEGNEXO_OT_import(bpy.types.Operator,ImportHelper):
     uvs:bpy.props.BoolProperty(name='UV map',default=True)
     weights:bpy.props.BoolProperty(name='Vertex weights',default=True)
     hide_variants:bpy.props.BoolProperty(name='Hide repeated labels (heuristic)',default=True)
+    component_filter:bpy.props.StringProperty(name='Component filter',description='Substring of index resource name; empty imports all',default='')
+    pack_textures:bpy.props.BoolProperty(name='Pack diffuse texture',default=False)
     def execute(self,context):
-        try: n,w=load(Path(self.filepath),context,self)
+        try:
+            path=resolve_path(self.filepath); diagnostic,_=analyze(path); report_text(diagnostic)
+            n,w=load(path,context,self); report_text(diagnostic+'\nImported meshes: '+str(n)+'\n'+'\n'.join(w))
         except Exception as e: self.report({'ERROR'},str(e)); return {'CANCELLED'}
         for msg in w: print('TEGNEXO:',msg)
         self.report({'WARNING'} if w else {'INFO'},f'{n} meshes imported; {len(w)} warnings (see console)'); return {'FINISHED'}
+class TEGNEXO_OT_scan(bpy.types.Operator):
+    bl_idname='tegnexo.scan'; bl_label='Analyze Mod'
+    def execute(self,context):
+        try: message,n=analyze(resolve_path(context.scene.tegnexo_source)); report_text(message)
+        except Exception as e: self.report({'ERROR'},str(e)); return {'CANCELLED'}
+        self.report({'WARNING'} if n else {'INFO'},f'Analysis complete: {n} warnings. See TEGNEXO Import Report in Text Editor.'); return {'FINISHED'}
+class TEGNEXO_OT_panel_import(bpy.types.Operator):
+    bl_idname='tegnexo.panel_import'; bl_label='Import Character'
+    def execute(self,context):
+        sc=context.scene
+        try: path=resolve_path(sc.tegnexo_source)
+        except Exception as e: self.report({'ERROR'},str(e)); return {'CANCELLED'}
+        return bpy.ops.import_scene.tegnexo_xxmi('EXEC_DEFAULT',filepath=str(path),component_filter=sc.tegnexo_filter,pack_textures=sc.tegnexo_pack,textures=sc.tegnexo_textures,uvs=sc.tegnexo_uvs,weights=sc.tegnexo_weights,hide_variants=sc.tegnexo_hide)
 class TEGNEXO_PT_panel(bpy.types.Panel):
-    bl_label='XXMI Importer v0.1.0'; bl_idname='TEGNEXO_PT_xxmi'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='TEGNEXO'
+    bl_label='XXMI Importer v0.2.0'; bl_idname='TEGNEXO_PT_xxmi'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='TEGNEXO'
     def draw(self,context):
-        self.layout.label(text='ZZZ / split buffers 40-20-32'); self.layout.operator('import_scene.tegnexo_xxmi',icon='IMPORT'); self.layout.label(text='Experimental: no skeleton')
+        l=self.layout; sc=context.scene
+        l.label(text='ZZZ / split buffers 40-20-32')
+        l.prop(sc,'tegnexo_source'); l.operator('tegnexo.scan',icon='VIEWZOOM')
+        for name in ('filter','textures','uvs','weights','hide','pack'): l.prop(sc,'tegnexo_'+name)
+        l.operator('tegnexo.panel_import',icon='IMPORT'); l.operator('import_scene.tegnexo_xxmi',text='Browse INI',icon='FILE_FOLDER')
+        l.label(text='Report: Text Editor'); l.label(text='No skeleton / original assets')
 def menu(self,context): self.layout.operator('import_scene.tegnexo_xxmi',text='TEGNEXO XXMI Mod (.ini)')
-classes=(TEGNEXO_OT_import,TEGNEXO_PT_panel)
+classes=(TEGNEXO_OT_import,TEGNEXO_OT_scan,TEGNEXO_OT_panel_import,TEGNEXO_PT_panel)
+props={"source":lambda:bpy.props.StringProperty(name="INI or folder",subtype="FILE_PATH"),"filter":lambda:bpy.props.StringProperty(name="Component filter"),**{k:(lambda k=k:bpy.props.BoolProperty(name={"textures":"Diffuse texture","uvs":"UV map","weights":"Vertex weights","hide":"Hide repeated labels","pack":"Pack texture"}[k],default=k!="pack")) for k in ("textures","uvs","weights","hide","pack")}}
 def register():
     for c in classes: bpy.utils.register_class(c)
+    for k,f in props.items(): setattr(bpy.types.Scene,"tegnexo_"+k,f())
     bpy.types.TOPBAR_MT_file_import.append(menu)
 def unregister():
     bpy.types.TOPBAR_MT_file_import.remove(menu)
+    for k in props: delattr(bpy.types.Scene,"tegnexo_"+k)
     for c in reversed(classes): bpy.utils.unregister_class(c)
