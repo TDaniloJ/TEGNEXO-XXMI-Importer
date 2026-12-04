@@ -3,7 +3,8 @@ import bpy
 import json, urllib.request, re, threading, queue, time, hashlib, zipfile, io, tempfile, os, shutil, ast
 from pathlib import Path
 API='https://api.github.com/repos/TDaniloJ/TEGNEXO-XXMI-Importer/releases'
-VERSION=(0,2,2)
+VERSION=(0,2,3)
+MANAGED=__package__.startswith("bl_ext.")
 ROOT=Path(__file__).resolve().parent
 BACKUP=ROOT.parent / ('.'+ROOT.name+'-backup')
 Q=queue.Queue(); busy=False; latest=None; status='Not checked'; last=0; restart=False; generation=0
@@ -54,6 +55,7 @@ def download(item):
     return files
 
 def install(files):
+    if MANAGED: raise RuntimeError("Managed by Blender Extensions")
     with tempfile.TemporaryDirectory(dir=ROOT.parent) as tmp:
         stage=Path(tmp)/ROOT.name; stage.mkdir()
         for p,b in files.items():
@@ -68,6 +70,7 @@ def install(files):
             shutil.rmtree(ROOT); os.replace(old,ROOT); raise
 
 def rollback():
+    if MANAGED: raise RuntimeError("Managed by Blender Extensions")
     if not BACKUP.is_dir(): raise ValueError('No backup')
     with tempfile.TemporaryDirectory(dir=ROOT.parent) as tmp:
         old=Path(tmp)/'old'; os.replace(ROOT,old)
@@ -101,7 +104,7 @@ def online(): return getattr(bpy.app,'online_access',True)
 
 def start(kind,arg):
     global busy,status,last,latest
-    if busy or restart: return
+    if MANAGED or busy or restart: return
     if not online(): status='Online access disabled in Blender'; return
     busy=True; status='Checking...' if kind=='check' else 'Downloading...'; token=generation
     if kind=='check': last=time.time(); latest=None
@@ -137,7 +140,9 @@ class TX_Prefs(bpy.types.AddonPreferences):
     bl_idname=__package__
     auto:bpy.props.BoolProperty(name='Check automatically (while Blender runs)',default=True)
     channel:bpy.props.EnumProperty(name='Channel',items=[('ALPHA','Alpha','All releases'),('BETA','Beta','Beta and stable'),('STABLE','Stable','Stable only')],default='ALPHA')
-    def draw(self,context): self.layout.prop(self,'auto'); self.layout.prop(self,'channel')
+    def draw(self,context):
+        if MANAGED: self.layout.label(text='Updates managed by Blender Extensions'); return
+        self.layout.prop(self,'auto'); self.layout.prop(self,'channel')
 class TX_Check(bpy.types.Operator):
     bl_idname='tegnexo.update_check'; bl_label='Check for Updates'
     def execute(self,context): start('check',prefs().channel); return {'FINISHED'}
@@ -163,6 +168,11 @@ class TX_Restore(bpy.types.Operator):
 class TX_Panel(bpy.types.Panel):
     bl_label='Update Manager'; bl_idname='TEGNEXO_PT_update'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='TEGNEXO'; bl_parent_id='TEGNEXO_PT_xxmi'
     def draw(self,context):
+        if MANAGED:
+            self.layout.label(text='Installed: '+'.'.join(map(str,VERSION)))
+            self.layout.label(text='Updates managed by Blender Extensions')
+            self.layout.label(text='Preferences > Get Extensions')
+            return
         l=self.layout; l.label(text='Installed: '+'.'.join(map(str,VERSION))); l.label(text=status[:110]); p=prefs(); l.prop(p,'auto'); l.prop(p,'channel'); row=l.row(); row.enabled=not busy and not restart; row.operator('tegnexo.update_check'); l.operator('tegnexo.update_install'); l.operator('tegnexo.update_restore'); l.operator('tegnexo.update_history')
 class TX_History(bpy.types.Operator):
     bl_idname='tegnexo.update_history'; bl_label='Update History'
@@ -176,12 +186,13 @@ class TX_History(bpy.types.Operator):
         except Exception: self.layout.label(text='No history available')
     def execute(self,context): return {'FINISHED'}
 classes=(TX_History,TX_Prefs,TX_Check,TX_Install,TX_Restore,TX_Panel)
+if MANAGED: classes=(TX_Prefs,TX_Panel)
 def register():
     global generation,busy
     generation+=1; busy=False
-    record_history()
+    if not MANAGED: record_history()
     for c in classes: bpy.utils.register_class(c)
-    bpy.app.timers.register(tick,first_interval=3,persistent=True)
+    if not MANAGED: bpy.app.timers.register(tick,first_interval=3,persistent=True)
 def unregister():
     global generation
     generation+=1

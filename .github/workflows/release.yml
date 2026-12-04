@@ -5,6 +5,11 @@ on:
       - 'v*'
 permissions:
   contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: tegnexo-release
+  cancel-in-progress: false
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -18,3 +23,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/*.zip dist/*.sha256 --verify-tag --prerelease --title "TEGNEXO XXMI Importer $GITHUB_REF_NAME Alpha" --generate-notes
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages
+  deploy:
+    needs: release
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy extension index
+        id: deployment
+        uses: actions/deploy-pages@v4
