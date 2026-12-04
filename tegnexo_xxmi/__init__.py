@@ -1,4 +1,4 @@
-bl_info={'name':'TEGNEXO XXMI Importer','author':'TEGNEXO','version':(0,2,1),'blender':(4,2,0),'location':'File > Import / View3D > Sidebar > TEGNEXO','category':'Import-Export'}
+bl_info={'name':'TEGNEXO XXMI Importer','author':'TEGNEXO','version':(0,2,2),'blender':(4,2,0),'location':'File > Import / View3D > Sidebar > TEGNEXO','category':'Import-Export'}
 import bpy, re, struct, math
 from pathlib import Path
 from bpy_extras.io_utils import ImportHelper

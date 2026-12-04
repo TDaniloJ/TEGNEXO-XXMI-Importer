@@ -3,7 +3,7 @@ import bpy
 import json, urllib.request, re, threading, queue, time, hashlib, zipfile, io, tempfile, os, shutil, ast
 from pathlib import Path
 API='https://api.github.com/repos/TDaniloJ/TEGNEXO-XXMI-Importer/releases'
-VERSION=(0,2,1)
+VERSION=(0,2,2)
 ROOT=Path(__file__).resolve().parent
 BACKUP=ROOT.parent / ('.'+ROOT.name+'-backup')
 Q=queue.Queue(); busy=False; latest=None; status='Not checked'; last=0; restart=False; generation=0
@@ -27,7 +27,7 @@ def check(channel):
         v=version(r['tag_name'])
         if not v or r['draft'] or v<=(*VERSION,0,0): continue
         if channel=='STABLE' and (r['prerelease'] or v[3]!=2): continue
-        if channel=='BETA' and v[3]==0: continue
+        if channel=='BETA' and (v[3]==0 or (r['prerelease'] and v[3]==2 and 'beta' not in r.get('name','').lower())): continue
         if v[:3]<=VERSION: continue
         assets={a['name']:a['browser_download_url'] for a in r['assets']}
         name='TEGNEXO_XXMI_Importer_v'+'.'.join(map(str,v[:3]))+'.zip'
@@ -76,16 +76,35 @@ def rollback():
         try: os.replace(old,BACKUP)
         except Exception: os.replace(ROOT,BACKUP); os.replace(old,ROOT); raise
 
+def history_path():
+    return Path(bpy.utils.user_resource('CONFIG')) / 'tegnexo_xxmi_history.json'
+
+def record_history():
+    try:
+        path=history_path()
+        rows=json.loads(path.read_text(encoding='utf-8')) if path.exists() else []
+        current='.'.join(map(str,VERSION))
+        if not rows or rows[-1]['version']!=current:
+            previous=None
+            if BACKUP.is_dir():
+                tree=ast.parse((BACKUP/'__init__.py').read_text(encoding='utf-8'))
+                meta=next(ast.literal_eval(n.value) for n in tree.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='bl_info' for t in n.targets))
+                previous='.'.join(map(str,meta['version']))
+            rows.append({'version':current,'previous_backup':previous,'observed_at':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())})
+            path.parent.mkdir(parents=True,exist_ok=True)
+            tmp=path.with_suffix('.tmp'); tmp.write_text(json.dumps(rows[-100:],indent=2),encoding='utf-8'); os.replace(tmp,path)
+    except Exception as e: print('TEGNEXO history:',e)
+
 def prefs(): return bpy.context.preferences.addons[__package__].preferences
 
 def online(): return getattr(bpy.app,'online_access',True)
 
 def start(kind,arg):
-    global busy,status,last
+    global busy,status,last,latest
     if busy or restart: return
     if not online(): status='Online access disabled in Blender'; return
     busy=True; status='Checking...' if kind=='check' else 'Downloading...'; token=generation
-    if kind=='check': last=time.time()
+    if kind=='check': last=time.time(); latest=None
     def worker():
         try: Q.put((token,kind,True,check(arg) if kind=='check' else download(arg)))
         except Exception as e: Q.put((token,kind,False,str(e)))
@@ -144,11 +163,23 @@ class TX_Restore(bpy.types.Operator):
 class TX_Panel(bpy.types.Panel):
     bl_label='Update Manager'; bl_idname='TEGNEXO_PT_update'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='TEGNEXO'; bl_parent_id='TEGNEXO_PT_xxmi'
     def draw(self,context):
-        l=self.layout; l.label(text='Installed: '+'.'.join(map(str,VERSION))); l.label(text=status[:110]); p=prefs(); l.prop(p,'auto'); l.prop(p,'channel'); row=l.row(); row.enabled=not busy and not restart; row.operator('tegnexo.update_check'); l.operator('tegnexo.update_install'); l.operator('tegnexo.update_restore')
-classes=(TX_Prefs,TX_Check,TX_Install,TX_Restore,TX_Panel)
+        l=self.layout; l.label(text='Installed: '+'.'.join(map(str,VERSION))); l.label(text=status[:110]); p=prefs(); l.prop(p,'auto'); l.prop(p,'channel'); row=l.row(); row.enabled=not busy and not restart; row.operator('tegnexo.update_check'); l.operator('tegnexo.update_install'); l.operator('tegnexo.update_restore'); l.operator('tegnexo.update_history')
+class TX_History(bpy.types.Operator):
+    bl_idname='tegnexo.update_history'; bl_label='Update History'
+    def invoke(self,context,event): return context.window_manager.invoke_props_dialog(self,width=460)
+    def draw(self,context):
+        try:
+            rows=json.loads(history_path().read_text(encoding='utf-8'))
+            for item in reversed(rows[-10:]):
+                self.layout.label(text=item['version']+' | '+item['observed_at'])
+                if item.get('previous_backup'): self.layout.label(text='Backup: '+item['previous_backup'])
+        except Exception: self.layout.label(text='No history available')
+    def execute(self,context): return {'FINISHED'}
+classes=(TX_History,TX_Prefs,TX_Check,TX_Install,TX_Restore,TX_Panel)
 def register():
     global generation,busy
     generation+=1; busy=False
+    record_history()
     for c in classes: bpy.utils.register_class(c)
     bpy.app.timers.register(tick,first_interval=3,persistent=True)
 def unregister():
