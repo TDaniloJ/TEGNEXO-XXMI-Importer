@@ -1,38 +1,73 @@
 name: Build Alpha release
+
 on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag (example: v0.2.3)'
+        required: true
+        type: string
+
 permissions:
   contents: write
   pages: write
   id-token: write
+
 concurrency:
   group: tegnexo-release
   cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
+
+    env:
+      RELEASE_TAG: ${{ inputs.version || github.ref_name }}
+
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python scripts/build_release.py "$GITHUB_REF_NAME"
+
+      - name: Build packages
+        run: python scripts/build_release.py "$RELEASE_TAG"
+
       - name: Publish prerelease
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.zip dist/*.sha256 --verify-tag --prerelease --title "TEGNEXO XXMI Importer $GITHUB_REF_NAME Alpha" --generate-notes
+        run: |
+          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            echo "Release already exists. Updating assets."
+            gh release upload "$RELEASE_TAG" dist/*.zip dist/*.sha256 --clobber
+          else
+            gh release create "$RELEASE_TAG" dist/*.zip dist/*.sha256 \
+              --verify-tag \
+              --prerelease \
+              --title "TEGNEXO XXMI Importer $RELEASE_TAG Alpha" \
+              --generate-notes
+          fi
+
       - uses: actions/configure-pages@v5
+
       - uses: actions/upload-pages-artifact@v3
         with:
           path: pages
+
   deploy:
     needs: release
     runs-on: ubuntu-latest
+
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+
     steps:
       - name: Deploy extension index
         id: deployment
