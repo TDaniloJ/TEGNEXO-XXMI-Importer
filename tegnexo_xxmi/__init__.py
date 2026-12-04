@@ -1,4 +1,4 @@
-bl_info={'name':'TEGNEXO XXMI Importer','author':'TEGNEXO','version':(0,2,0),'blender':(4,2,0),'location':'File > Import / View3D > Sidebar > TEGNEXO','category':'Import-Export'}
+bl_info={'name':'TEGNEXO XXMI Importer','author':'TEGNEXO','version':(0,2,1),'blender':(4,2,0),'location':'File > Import / View3D > Sidebar > TEGNEXO','category':'Import-Export'}
 import bpy, re, struct, math
 from pathlib import Path
 from bpy_extras.io_utils import ImportHelper
@@ -159,7 +159,7 @@ class TEGNEXO_OT_panel_import(bpy.types.Operator):
         except Exception as e: self.report({'ERROR'},str(e)); return {'CANCELLED'}
         return bpy.ops.import_scene.tegnexo_xxmi('EXEC_DEFAULT',filepath=str(path),component_filter=sc.tegnexo_filter,pack_textures=sc.tegnexo_pack,textures=sc.tegnexo_textures,uvs=sc.tegnexo_uvs,weights=sc.tegnexo_weights,hide_variants=sc.tegnexo_hide)
 class TEGNEXO_PT_panel(bpy.types.Panel):
-    bl_label='XXMI Importer v0.2.0'; bl_idname='TEGNEXO_PT_xxmi'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='TEGNEXO'
+    bl_label='XXMI Importer v0.2.1'; bl_idname='TEGNEXO_PT_xxmi'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='TEGNEXO'
     def draw(self,context):
         l=self.layout; sc=context.scene
         l.label(text='ZZZ / split buffers 40-20-32')
@@ -170,11 +170,15 @@ class TEGNEXO_PT_panel(bpy.types.Panel):
 def menu(self,context): self.layout.operator('import_scene.tegnexo_xxmi',text='TEGNEXO XXMI Mod (.ini)')
 classes=(TEGNEXO_OT_import,TEGNEXO_OT_scan,TEGNEXO_OT_panel_import,TEGNEXO_PT_panel)
 props={"source":lambda:bpy.props.StringProperty(name="INI or folder",subtype="FILE_PATH"),"filter":lambda:bpy.props.StringProperty(name="Component filter"),**{k:(lambda k=k:bpy.props.BoolProperty(name={"textures":"Diffuse texture","uvs":"UV map","weights":"Vertex weights","hide":"Hide repeated labels","pack":"Pack texture"}[k],default=k!="pack")) for k in ("textures","uvs","weights","hide","pack")}}
+from . import updater
+
 def register():
     for c in classes: bpy.utils.register_class(c)
     for k,f in props.items(): setattr(bpy.types.Scene,"tegnexo_"+k,f())
     bpy.types.TOPBAR_MT_file_import.append(menu)
+    updater.register()
 def unregister():
+    updater.unregister()
     bpy.types.TOPBAR_MT_file_import.remove(menu)
     for k in props: delattr(bpy.types.Scene,"tegnexo_"+k)
     for c in reversed(classes): bpy.utils.unregister_class(c)
