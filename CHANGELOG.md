@@ -1,3 +1,6 @@
+## v0.4.0 Alpha
+- Outfit collections, numeric INI visibility rules, manual visibility and isolation, per-character presets saved in blend files. Unknown conditions retain visibility.
+
 # Changelog
 
 ## v0.2.2 Alpha

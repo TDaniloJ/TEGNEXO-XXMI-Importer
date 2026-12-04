@@ -1,7 +1,7 @@
-bl_info={'name':'TEGNEXO XXMI Importer','author':'TEGNEXO','version':(0,3,0),'blender':(4,2,0),'location':'File > Import / View3D > Sidebar > TEGNEXO','category':'Import-Export'}
+bl_info={'name':'TEGNEXO XXMI Importer','author':'TEGNEXO','version':(0,4,0),'blender':(4,2,0),'location':'File > Import / View3D > Sidebar > TEGNEXO','category':'Import-Export'}
 import bpy, re, struct, math
 from pathlib import Path
-from . import materials
+from . import materials, outfits
 from bpy_extras.io_utils import ImportHelper
 
 def parse(path):
@@ -50,7 +50,7 @@ def resolve_path(value):
 
 def analyze(path):
     jobs,warnings,res=plan(path)
-    lines=[f'TEGNEXO XXMI Importer 0.3.0 | {path.name}',f'Supported index resources: {len(jobs)}']
+    lines=[f'TEGNEXO XXMI Importer 0.4.0 | {path.name}',f'Supported index resources: {len(jobs)}']
     for key,r in res.items():
         if 'filename' in r:
             p=path.parent/r['filename'].replace(chr(92),'/')
@@ -92,16 +92,16 @@ def load(path,context,options):
             if not ids or len(ids)!=count or count%3 or min(ids)<0 or max(ids)>=len(pos): raise ValueError('Invalid index range: '+label)
             used=sorted(set(ids))
             if any(not all(math.isfinite(x) for x in pos[v][:3]) for v in used): raise ValueError('Invalid position: '+label)
-            prepared.append((prefix,ik,label,start,ids,used,pos,uv,blend))
+            prepared.append((prefix,ik,label,start,base,ids,used,pos,uv,blend))
     if not prepared: raise ValueError('No matching components.')
     main=bpy.data.collections.new(path.stem+' - XXMI'); context.scene.collection.children.link(main)
-    sections=parse(path); material_cache={}; material_by_index={}
+    sections=parse(path); draw_rules,defaults=outfits.initialize(main,sections); material_cache={}; material_by_index={}
     for ik in dict.fromkeys(item[1] for item in prepared):
         maps,notes=materials.discover(sections,res,ik); warnings.extend(notes)
         material_by_index[ik]=materials.build(root,maps,options,material_cache,warnings)
         print('TEGNEXO materials:',ik,maps)
     collections={}; labels=set()
-    for prefix,ik,label,start,ids,used,pos,uv,blend in prepared:
+    for prefix,ik,label,start,base,ids,used,pos,uv,blend in prepared:
         if ik not in collections:
             collections[ik]=bpy.data.collections.new(ik.removeprefix('resource')); main.children.link(collections[ik])
         name=label+'_'+str(start); remap={v:i for i,v in enumerate(used)}
@@ -125,6 +125,11 @@ def load(path,context,options):
         key=(ik,label)
         if options.hide_variants and key in labels: obj.hide_set(True); obj.hide_render=True
         labels.add(key)
+        obj["tx_piece"]=f"{ik}:{len(ids)}:{start}:{base}"
+        outfits.attach(main,obj,collections[ik],label,(ik,len(ids),start,base),draw_rules,defaults,context,options.hide_variants)
+    for c in collections.values():
+        if not c.objects and not c.children: bpy.data.collections.remove(c)
+    context.scene.tegnexo_outfit_root=main
     return len(prepared),warnings
 
 class TEGNEXO_OT_import(bpy.types.Operator,ImportHelper):
@@ -163,7 +168,7 @@ class TEGNEXO_OT_panel_import(bpy.types.Operator):
         except Exception as e: self.report({'ERROR'},str(e)); return {'CANCELLED'}
         return bpy.ops.import_scene.tegnexo_xxmi('EXEC_DEFAULT',filepath=str(path),component_filter=sc.tegnexo_filter,pack_textures=sc.tegnexo_pack,textures=sc.tegnexo_textures,uvs=sc.tegnexo_uvs,weights=sc.tegnexo_weights,hide_variants=sc.tegnexo_hide,normal_maps=sc.tegnexo_normal_maps,light_maps=sc.tegnexo_light_maps,transparency=sc.tegnexo_transparency,emission_maps=sc.tegnexo_emission_maps,reuse_materials=sc.tegnexo_reuse_materials)
 class TEGNEXO_PT_panel(bpy.types.Panel):
-    bl_label='XXMI Importer v0.3.0'; bl_idname='TEGNEXO_PT_xxmi'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='TEGNEXO'
+    bl_label='XXMI Importer v0.4.0'; bl_idname='TEGNEXO_PT_xxmi'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='TEGNEXO'
     def draw(self,context):
         l=self.layout; sc=context.scene
         l.label(text='ZZZ / split buffers 40-20-32')
@@ -184,7 +189,9 @@ def register():
     for k,f in props.items(): setattr(bpy.types.Scene,"tegnexo_"+k,f())
     bpy.types.TOPBAR_MT_file_import.append(menu)
     updater.register()
+    outfits.register()
 def unregister():
+    outfits.unregister()
     updater.unregister()
     bpy.types.TOPBAR_MT_file_import.remove(menu)
     for k in props: delattr(bpy.types.Scene,"tegnexo_"+k)
