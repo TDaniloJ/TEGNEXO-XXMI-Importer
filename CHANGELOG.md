@@ -11,3 +11,9 @@
 - Native extension disables custom update operations and timers.
 - GitHub Pages extension index generated on tag publication.
 - Corrected importer panel version label.
+
+## v0.3.0 Alpha
+- Discover component texture references from INI; conservative diffuse fallback.
+- Optional normal, alpha and emission nodes; retain unknown packed maps unconnected.
+- Material reuse within import, texture packing and diagnostic map listing.
+- Preserve existing release workflow in main (not included in source update).

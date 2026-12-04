@@ -1,6 +1,7 @@
-bl_info={'name':'TEGNEXO XXMI Importer','author':'TEGNEXO','version':(0,2,3),'blender':(4,2,0),'location':'File > Import / View3D > Sidebar > TEGNEXO','category':'Import-Export'}
+bl_info={'name':'TEGNEXO XXMI Importer','author':'TEGNEXO','version':(0,3,0),'blender':(4,2,0),'location':'File > Import / View3D > Sidebar > TEGNEXO','category':'Import-Export'}
 import bpy, re, struct, math
 from pathlib import Path
+from . import materials
 from bpy_extras.io_utils import ImportHelper
 
 def parse(path):
@@ -49,7 +50,7 @@ def resolve_path(value):
 
 def analyze(path):
     jobs,warnings,res=plan(path)
-    lines=[f'TEGNEXO XXMI Importer 0.2.0 | {path.name}',f'Supported index resources: {len(jobs)}']
+    lines=[f'TEGNEXO XXMI Importer 0.3.0 | {path.name}',f'Supported index resources: {len(jobs)}']
     for key,r in res.items():
         if 'filename' in r:
             p=path.parent/r['filename'].replace(chr(92),'/')
@@ -66,6 +67,8 @@ def analyze(path):
         lines.append(f'{ik}: {counts[0]} vertices, {counts[3]} indices, {len(draws)} draw ranges')
         for label,count,start,base in draws:
             if start+count>counts[3] or count%3: warnings.append('Invalid draw range: '+label)
+    for ik in dict.fromkeys(j[1] for j in jobs):
+        maps,notes=materials.discover(parse(path),res,ik); warnings.extend(notes); lines.append(f'Materials {ik}: {maps}')
     if not jobs: warnings.append('No supported 40/20/32 layout found.')
     lines.extend(['','Warnings:']+warnings+['','Skeleton and original meshes are not recovered.'])
     return '\n'.join(lines),len(warnings)
@@ -92,22 +95,18 @@ def load(path,context,options):
             prepared.append((prefix,ik,label,start,ids,used,pos,uv,blend))
     if not prepared: raise ValueError('No matching components.')
     main=bpy.data.collections.new(path.stem+' - XXMI'); context.scene.collection.children.link(main)
-    mat=bpy.data.materials.new(path.stem+' Diffuse'); mat.use_nodes=True
-    if options.textures:
-        candidates=[r['filename'] for k,r in res.items() if 'diffuse' in k and 'filename' in r and 'face' not in k]
-        if not candidates and (root/'Diffuse.dds').exists(): candidates=['Diffuse.dds']
-        if candidates:
-            try:
-                node=mat.node_tree.nodes.new('ShaderNodeTexImage'); node.image=bpy.data.images.load(str(root/candidates[0].replace('\\','/')),check_existing=True); mat.node_tree.links.new(node.outputs['Color'],mat.node_tree.nodes.get('Principled BSDF').inputs['Base Color'])
-                if options.pack_textures: node.image.pack()
-            except Exception as e: warnings.append('Texture: '+str(e))
+    sections=parse(path); material_cache={}; material_by_index={}
+    for ik in dict.fromkeys(item[1] for item in prepared):
+        maps,notes=materials.discover(sections,res,ik); warnings.extend(notes)
+        material_by_index[ik]=materials.build(root,maps,options,material_cache,warnings)
+        print('TEGNEXO materials:',ik,maps)
     collections={}; labels=set()
     for prefix,ik,label,start,ids,used,pos,uv,blend in prepared:
         if ik not in collections:
             collections[ik]=bpy.data.collections.new(ik.removeprefix('resource')); main.children.link(collections[ik])
         name=label+'_'+str(start); remap={v:i for i,v in enumerate(used)}
         mesh=bpy.data.meshes.new(name); mesh.from_pydata([pos[v][:3] for v in used],[],[tuple(remap[v] for v in ids[i:i+3]) for i in range(0,len(ids),3)]); mesh.update()
-        obj=bpy.data.objects.new(name,mesh); collections[ik].objects.link(obj); mesh.materials.append(mat)
+        obj=bpy.data.objects.new(name,mesh); collections[ik].objects.link(obj); mesh.materials.append(material_by_index[ik])
         if options.uvs:
             layer=mesh.uv_layers.new(name='UVMap')
             for loop in mesh.loops:
@@ -132,12 +131,17 @@ class TEGNEXO_OT_import(bpy.types.Operator,ImportHelper):
     bl_idname='import_scene.tegnexo_xxmi'; bl_label='Import XXMI Mod'; bl_options={'REGISTER','UNDO'}
     filename_ext='.ini'
     filter_glob:bpy.props.StringProperty(default='*.ini',options={'HIDDEN'})
-    textures:bpy.props.BoolProperty(name='Diffuse texture',default=True)
+    textures:bpy.props.BoolProperty(name='Generate textures',default=True)
     uvs:bpy.props.BoolProperty(name='UV map',default=True)
     weights:bpy.props.BoolProperty(name='Vertex weights',default=True)
     hide_variants:bpy.props.BoolProperty(name='Hide repeated labels (heuristic)',default=True)
     component_filter:bpy.props.StringProperty(name='Component filter',description='Substring of index resource name; empty imports all',default='')
-    pack_textures:bpy.props.BoolProperty(name='Pack diffuse texture',default=False)
+    pack_textures:bpy.props.BoolProperty(name='Pack textures',default=False)
+    normal_maps:bpy.props.BoolProperty(name='Normal Maps',default=True)
+    light_maps:bpy.props.BoolProperty(name='Light Maps',default=True)
+    transparency:bpy.props.BoolProperty(name='Transparency',default=False)
+    emission_maps:bpy.props.BoolProperty(name='Emission Maps',default=False)
+    reuse_materials:bpy.props.BoolProperty(name='Reuse Materials',default=True)
     def execute(self,context):
         try:
             path=resolve_path(self.filepath); diagnostic,_=analyze(path); report_text(diagnostic)
@@ -157,19 +161,22 @@ class TEGNEXO_OT_panel_import(bpy.types.Operator):
         sc=context.scene
         try: path=resolve_path(sc.tegnexo_source)
         except Exception as e: self.report({'ERROR'},str(e)); return {'CANCELLED'}
-        return bpy.ops.import_scene.tegnexo_xxmi('EXEC_DEFAULT',filepath=str(path),component_filter=sc.tegnexo_filter,pack_textures=sc.tegnexo_pack,textures=sc.tegnexo_textures,uvs=sc.tegnexo_uvs,weights=sc.tegnexo_weights,hide_variants=sc.tegnexo_hide)
+        return bpy.ops.import_scene.tegnexo_xxmi('EXEC_DEFAULT',filepath=str(path),component_filter=sc.tegnexo_filter,pack_textures=sc.tegnexo_pack,textures=sc.tegnexo_textures,uvs=sc.tegnexo_uvs,weights=sc.tegnexo_weights,hide_variants=sc.tegnexo_hide,normal_maps=sc.tegnexo_normal_maps,light_maps=sc.tegnexo_light_maps,transparency=sc.tegnexo_transparency,emission_maps=sc.tegnexo_emission_maps,reuse_materials=sc.tegnexo_reuse_materials)
 class TEGNEXO_PT_panel(bpy.types.Panel):
-    bl_label='XXMI Importer v0.2.3'; bl_idname='TEGNEXO_PT_xxmi'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='TEGNEXO'
+    bl_label='XXMI Importer v0.3.0'; bl_idname='TEGNEXO_PT_xxmi'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='TEGNEXO'
     def draw(self,context):
         l=self.layout; sc=context.scene
         l.label(text='ZZZ / split buffers 40-20-32')
         l.prop(sc,'tegnexo_source'); l.operator('tegnexo.scan',icon='VIEWZOOM')
         for name in ('filter','textures','uvs','weights','hide','pack'): l.prop(sc,'tegnexo_'+name)
+        box=l.box(); box.label(text='Material Settings')
+        for name in ('normal_maps', 'light_maps', 'transparency', 'emission_maps', 'reuse_materials'): box.prop(sc,'tegnexo_'+name)
         l.operator('tegnexo.panel_import',icon='IMPORT'); l.operator('import_scene.tegnexo_xxmi',text='Browse INI',icon='FILE_FOLDER')
         l.label(text='Report: Text Editor'); l.label(text='No skeleton / original assets')
 def menu(self,context): self.layout.operator('import_scene.tegnexo_xxmi',text='TEGNEXO XXMI Mod (.ini)')
 classes=(TEGNEXO_OT_import,TEGNEXO_OT_scan,TEGNEXO_OT_panel_import,TEGNEXO_PT_panel)
 props={"source":lambda:bpy.props.StringProperty(name="INI or folder",subtype="FILE_PATH"),"filter":lambda:bpy.props.StringProperty(name="Component filter"),**{k:(lambda k=k:bpy.props.BoolProperty(name={"textures":"Diffuse texture","uvs":"UV map","weights":"Vertex weights","hide":"Hide repeated labels","pack":"Pack texture"}[k],default=k!="pack")) for k in ("textures","uvs","weights","hide","pack")}}
+props.update({k:(lambda k=k,v=v:bpy.props.BoolProperty(name=k.replace("_"," ").title(),default=v)) for k,v in {'normal_maps': True, 'light_maps': True, 'transparency': False, 'emission_maps': False, 'reuse_materials': True}.items()})
 from . import updater
 
 def register():
