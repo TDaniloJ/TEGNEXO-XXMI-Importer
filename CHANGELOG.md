@@ -24,3 +24,7 @@
 - Optional normal, alpha and emission nodes; retain unknown packed maps unconnected.
 - Material reuse within import, texture packing and diagnostic map listing.
 - Preserve existing release workflow in main (not included in source update).
+
+## v0.6.0 Alpha
+- Non-destructive mesh diagnostics, reference comparison, working copies, material boundary selection and selected hole filling.
+- Automatic anatomical reconstruction and weight/UV transfer deferred.
