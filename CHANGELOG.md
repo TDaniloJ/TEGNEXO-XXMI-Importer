@@ -1,3 +1,7 @@
+## v0.5.0 Alpha
+- Weight diagnostics, explicit JSON bone mapping, shared compatible armature binding, normalization and original weight restoration.
+- No automatic skeleton reconstruction.
+
 ## v0.4.0 Alpha
 - Outfit collections, numeric INI visibility rules, manual visibility and isolation, per-character presets saved in blend files. Unknown conditions retain visibility.
 
