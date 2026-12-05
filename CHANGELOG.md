@@ -1,3 +1,6 @@
+## v0.6.1
+- Original Assets Recovery: heuristic INI inventory and explicit non-destructive attachment of user-supplied meshes. No game extraction or automatic skeleton mapping.
+
 ## v0.5.0 Alpha
 - Weight diagnostics, explicit JSON bone mapping, shared compatible armature binding, normalization and original weight restoration.
 - No automatic skeleton reconstruction.

@@ -3,7 +3,7 @@ import bpy
 import json, urllib.request, re, threading, queue, time, hashlib, zipfile, io, tempfile, os, shutil, ast
 from pathlib import Path
 API='https://api.github.com/repos/TDaniloJ/TEGNEXO-XXMI-Importer/releases'
-VERSION=(0,6,0)
+VERSION=(0,6,1)
 MANAGED=__package__.startswith("bl_ext.")
 ROOT=Path(__file__).resolve().parent
 BACKUP=ROOT.parent / ('.'+ROOT.name+'-backup')
