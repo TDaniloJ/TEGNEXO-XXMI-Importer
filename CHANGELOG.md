@@ -34,3 +34,8 @@
 ## v0.6.0 Alpha
 - Non-destructive mesh diagnostics, reference comparison, working copies, material boundary selection and selected hole filling.
 - Automatic anatomical reconstruction and weight/UV transfer deferred.
+
+## v0.6.3 — Advanced Boundary Welding & Surface Repair
+- Prepare unrigged base-geometry copies; original objects remain intact.
+- Experimental adaptive open-chain weld, optional local smoothing, approximate bridge UVs and material diagnostics.
+- Existing bridge retained. No automatic texture blending, rig preservation or graphical preview. Test in Blender before publishing.

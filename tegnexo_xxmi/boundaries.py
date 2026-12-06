@@ -1,5 +1,6 @@
 import bpy, bmesh, json
 from .boundary_math import chain, match, strip
+from bisect import bisect_right
 from mathutils import Vector
 REPORT='TEGNEXO Boundary Report'
 
@@ -32,6 +33,19 @@ class TEGNEXO_OT_boundary(bpy.types.Operator):
     def execute(self,context):
         sc=context.scene; a=sc.tx_boundary_a; b=sc.tx_boundary_b; copies=[]
         try:
+            if self.action=='prepare':
+                for o in (a,b):
+                    if not o or o.type!='MESH' or o.mode!='OBJECT': raise ValueError('Choose two meshes in Object Mode')
+                if a==b: raise ValueError('Choose distinct meshes')
+                for o in (a,b):
+                    c=copy_obj(context,o); copies.append(c); world=c.matrix_world.copy()
+                    c.parent=None; c.matrix_world=world
+                    c.modifiers.clear()
+                    if c.data.shape_keys: c.shape_key_clear()
+                    c.vertex_groups.clear()
+                sc.tx_boundary_a,sc.tx_boundary_b=copies
+                report({'prepared':[c.name for c in copies],'note':'Base geometry only; modifiers, shape keys and weights removed from copies, originals unchanged'})
+                return {'FINISHED'}
             check(a)
             if self.action=='clean':
                 c=copy_obj(context,a); copies.append(c); bm=bmesh.new()
@@ -54,7 +68,7 @@ class TEGNEXO_OT_boundary(bpy.types.Operator):
             if rev: ib.reverse(); pb.reverse()
             info={'source':a.name,'target':b.name,'vertices':[len(ia),len(ib)],'max_sample_gap_world':gap,'reversed_target':rev,'method':'arc-length monotone triangle strip','note':'Preview is numeric; new UVs and weights require review'}
             if self.action=='analyze': report(info); self.report({'INFO'},f'{len(ia)} / {len(ib)} vertices; gap {gap:.6g}'); return {'FINISHED'}
-            if self.action!='bridge': raise ValueError('Unknown action')
+            if self.action not in {'bridge','weld'}: raise ValueError('Unknown action')
             if gap>sc.tx_boundary_gap: raise ValueError('Gap exceeds maximum; align meshes or adjust limit')
             if a.parent or b.parent or a.vertex_groups or b.vertex_groups: raise ValueError('Bridge currently requires unparented meshes without vertex groups; use unrigged copies')
             if any(o.data.attributes.get('position') is None for o in (a,b)): raise ValueError('Invalid mesh')
@@ -75,10 +89,51 @@ class TEGNEXO_OT_boundary(bpy.types.Operator):
                 bm.from_mesh(c.data); bm.verts.ensure_lookup_table()
                 sides=[[bm.verts[ids[i+1]] for i in ia],[bm.verts[ids[len(a.data.vertices)+1+i]] for i in ib]]
                 faces=[]
-                for tri in strip(ta,tb):
+                uv=bm.loops.layers.uv.active
+                def boundary_uv(v):
+                    return next((l[uv].uv.copy() for l in v.link_loops),None) if uv else None
+                if self.action=='weld':
+                    # Split both chains at the union of normalized arc-length knots.
+                    knots=sorted(set(ta+tb))
+                    if len(knots)>10000: raise ValueError('Too many subdivision knots')
+                    def refine(vs,ts):
+                        out=[vs[0]]; j=0; prev=ts[0]; cur=vs[0]
+                        for t in knots[1:]:
+                            if abs(t-ts[j+1])<1e-10:
+                                cur=vs[j+1]; j+=1
+                            else:
+                                edge=bm.edges.get((cur,vs[j+1]))
+                                if not edge or not edge.is_boundary: raise ValueError('Boundary split failed')
+                                _,cur=bmesh.utils.edge_split(edge,cur,(t-prev)/(ts[j+1]-prev))
+                            out.append(cur); prev=t
+                        return out
+                    # Coalesce near-identical knots before splitting.
+                    if any(y-x<1e-10 for x,y in zip(knots,knots[1:])): raise ValueError('Nearly coincident subdivision knots; use Bridge or simplify boundary')
+                    left=refine(sides[0],ta); right=refine(sides[1],tb)
+                    for x,y in zip(left,right): x.co=(x.co+y.co)*0.5
+                    bmesh.ops.weld_verts(bm,targetmap=dict(zip(right,left)))
+                    seam=left
+                    if any(not bm.edges.get((x,y)) or not bm.edges.get((x,y)).is_manifold for x,y in zip(seam,seam[1:])): raise ValueError('Weld did not produce manifold seam')
+                else:
+                    seam=sides[0]+sides[1]
+                for tri in (strip(ta,tb) if self.action=='bridge' else []):
                     vs=[sides[s][i] for s,i in tri]; p,q,r=[c.matrix_world@v.co for v in vs]
                     if (q-p).cross(r-p).length<=1e-12: raise ValueError('Degenerate transition; separate overlapping boundaries slightly')
-                    faces.append(bm.faces.new(vs))
+                    coords={v:boundary_uv(v) for v in vs}
+                    f=bm.faces.new(vs); faces.append(f)
+                    f.smooth=True
+                    if sc.tx_boundary_uv and uv:
+                        for l in f.loops:
+                            co=coords[l.vert]
+                            if co is not None: l[uv].uv=co
+                if sc.tx_boundary_smooth:
+                    # Only move seam vertices; endpoints stay fixed.
+                    inner=seam[1:-1] if self.action=='weld' else sides[0][1:-1]+sides[1][1:-1]
+                    bmesh.ops.smooth_vert(bm,verts=inner,factor=0.15,use_axis_x=True,use_axis_y=True,use_axis_z=True)
+                for v in seam:
+                    for f in v.link_faces: f.smooth=True
+                if any(f.calc_area()<=1e-15 for v in seam for f in v.link_faces): raise ValueError('Degenerate face near seam')
+                info.update(method=self.action, seam_vertices=len(seam), source_materials=[m.name if m else None for m in a.data.materials],target_materials=[m.name if m else None for m in b.data.materials],uv_note='Bridge UVs approximate; weld retains face-corner UVs; inspect texture seams')
                 bmesh.ops.recalc_face_normals(bm,faces=list(bm.faces)); bm.to_mesh(c.data); c.data.update()
             finally: bm.free()
             info.update(copy=c.name,new_faces=len(faces)); report(info); self.report({'INFO'},'Transition copy created; review UVs and normals'); return {'FINISHED'}
@@ -89,20 +144,22 @@ class TEGNEXO_OT_boundary(bpy.types.Operator):
             self.report({'ERROR'},str(e)); return {'CANCELLED'}
 
 class TEGNEXO_PT_boundary(bpy.types.Panel):
-    bl_label='Smart Boundary Matching'; bl_idname='TEGNEXO_PT_boundary'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='TEGNEXO'
+    bl_label='Smart Boundary Matching & Welding'; bl_idname='TEGNEXO_PT_boundary'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='TEGNEXO'
     def draw(self,context):
         l=self.layout; s=context.scene
-        for p in ('a','b','tol','selected','gap'): l.prop(s,'tx_boundary_'+p)
-        for a,n in [('clean','Clean Duplicates (Copy)'),('analyze','Analyze Selected Boundaries'),('bridge','Bridge Transition (Copy)')]: l.operator('tegnexo.boundary_action',text=n).action=a
+        for p in ('a','b','tol','selected','gap','smooth','uv'): l.prop(s,'tx_boundary_'+p)
+        for a,n in [('prepare','Prepare Unrigged Copies'),('clean','Clean Duplicates (Copy)'),('analyze','Analyze Selected Boundaries'),('bridge','Bridge Transition (Copy)'),('weld','Adaptive Weld (Copy)')]: l.operator('tegnexo.boundary_action',text=n).action=a
         l.label(text='Select edges in Edit Mode, then Object Mode'); l.label(text='Open chains only; review UVs manually'); l.label(text='Report: Text Editor / '+REPORT)
 classes=(TEGNEXO_OT_boundary,TEGNEXO_PT_boundary)
 def register():
     for c in classes: bpy.utils.register_class(c)
     s=bpy.types.Scene
     for p,n in [('a','Source'),('b','Target')]: setattr(s,'tx_boundary_'+p,bpy.props.PointerProperty(name=n,type=bpy.types.Object,poll=lambda self,o:o.type=='MESH'))
+    s.tx_boundary_smooth=bpy.props.BoolProperty(name='Local Smoothing',default=False)
+    s.tx_boundary_uv=bpy.props.BoolProperty(name='Approximate Bridge UVs',default=True)
     s.tx_boundary_tol=bpy.props.FloatProperty(name='Merge Distance (world)',default=0.00001,min=0.000000001,precision=6)
     s.tx_boundary_selected=bpy.props.BoolProperty(name='Selected Vertices Only',default=True)
     s.tx_boundary_gap=bpy.props.FloatProperty(name='Maximum Gap (world)',default=0.01,min=0.000000001,precision=6)
 def unregister():
-    for p in ('a','b','tol','selected','gap'): delattr(bpy.types.Scene,'tx_boundary_'+p)
+    for p in ('a','b','tol','selected','gap','smooth','uv'): delattr(bpy.types.Scene,'tx_boundary_'+p)
     for c in reversed(classes): bpy.utils.unregister_class(c)
