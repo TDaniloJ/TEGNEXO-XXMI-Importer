@@ -1,3 +1,6 @@
+## v0.6.2 Alpha
+- Open boundary chain analysis, world-space duplicate cleanup on copies, monotone triangulated transition on unrigged copies. New UVs require manual review.
+
 ## v0.6.1
 - Original Assets Recovery: heuristic INI inventory and explicit non-destructive attachment of user-supplied meshes. No game extraction or automatic skeleton mapping.
 
