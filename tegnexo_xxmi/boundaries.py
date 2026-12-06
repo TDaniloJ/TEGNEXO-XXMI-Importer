@@ -141,6 +141,9 @@ class TEGNEXO_OT_boundary(bpy.types.Operator):
                     for f in v.link_faces: f.smooth=True
                 if any(f.calc_area()<=1e-15 for v in seam for f in v.link_faces): raise ValueError('Degenerate face near seam')
                 info.update(method=self.action, seam_vertices=len(seam), source_materials=[m.name if m else None for m in a.data.materials],target_materials=[m.name if m else None for m in b.data.materials],uv_note='Bridge UVs approximate; weld retains face-corner UVs; inspect texture seams')
+                marker=bm.verts.layers.int.get("tx_weld_seam") or bm.verts.layers.int.new("tx_weld_seam")
+                for v in bm.verts: v[marker]=0
+                for v in seam: v[marker]=1
                 bmesh.ops.recalc_face_normals(bm,faces=list(bm.faces)); bm.to_mesh(c.data); c.data.update()
             finally: bm.free()
             info.update(copy=c.name,new_faces=len(faces)); report(info); self.report({'INFO'},'Transition copy created; review UVs and normals'); return {'FINISHED'}

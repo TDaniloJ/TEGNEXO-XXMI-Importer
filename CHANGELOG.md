@@ -39,3 +39,11 @@
 - Prepare unrigged base-geometry copies; original objects remain intact.
 - Experimental adaptive open-chain weld, optional local smoothing, approximate bridge UVs and material diagnostics.
 - Existing bridge retained. No automatic texture blending, rig preservation or graphical preview. Test in Blender before publishing.
+
+## v0.6.5 — Advanced Mesh Restoration (alpha)
+- Persistent seam marker on new bridge/weld copies; manual selection fallback for older meshes.
+- Seam quality analysis, bounded tangential relaxation and smooth shading on copies.
+- Nearest-surface barycentric UV and weight transfer with world-distance limit, texture diagnostics and duplicate material slot cleanup.
+- Weight normalization, armature modifier recovery by matching group names, active mesh validation and normal recalculation.
+- Four collapsible panels; existing tools preserved.
+- Limitations: no automatic texture blending, edge flipping, bone remapping or weight backup beyond original copies; Blender runtime testing required.
