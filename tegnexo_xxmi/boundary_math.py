@@ -48,3 +48,20 @@ def strip(ta,tb):
         else:
             out.append(((0,i),(1,j+1),(1,j))); j+=1
     return out
+
+
+def weld_plan(ta,tb,epsilon=1e-10):
+    """Pair near-equal knots across sides only; never collapse same-side vertices.
+    Each row contains the exact parameter on each side and existing vertex indices.
+    """
+    i=j=0; rows=[]
+    while i<len(ta) or j<len(tb):
+        if i<len(ta) and j<len(tb) and abs(ta[i]-tb[j])<epsilon:
+            rows.append((ta[i],tb[j],i,j)); i+=1; j+=1
+        elif j==len(tb) or (i<len(ta) and ta[i]<tb[j]):
+            rows.append((ta[i],ta[i],i,None)); i+=1
+        else:
+            rows.append((tb[j],tb[j],None,j)); j+=1
+    if any(y[0]<=x[0] or y[1]<=x[1] for x,y in zip(rows,rows[1:])):
+        raise ValueError('Ambiguous subdivision knots; clean or simplify boundary')
+    return rows

@@ -1,5 +1,5 @@
 import bpy, bmesh, json
-from .boundary_math import chain, match, strip
+from .boundary_math import chain, match, strip, weld_plan
 from bisect import bisect_right
 from mathutils import Vector
 REPORT='TEGNEXO Boundary Report'
@@ -94,22 +94,29 @@ class TEGNEXO_OT_boundary(bpy.types.Operator):
                     return next((l[uv].uv.copy() for l in v.link_loops),None) if uv else None
                 if self.action=='weld':
                     # Split both chains at the union of normalized arc-length knots.
-                    knots=sorted(set(ta+tb))
-                    if len(knots)>10000: raise ValueError('Too many subdivision knots')
-                    def refine(vs,ts):
+                    plan=weld_plan(ta,tb)
+                    if len(plan)>10000: raise ValueError('Too many subdivision knots')
+                    from .boundary_math import sample
+                    from math import dist
+                    paired_gap=max(dist(sample(pa,ta,row[0]),sample(pb,tb,row[1])) for row in plan)
+                    if paired_gap>sc.tx_boundary_gap: raise ValueError('Paired gap exceeds maximum')
+                    def refine(vs,ts,side):
                         out=[vs[0]]; j=0; prev=ts[0]; cur=vs[0]
-                        for t in knots[1:]:
-                            if abs(t-ts[j+1])<1e-10:
-                                cur=vs[j+1]; j+=1
+                        for row in plan[1:]:
+                            t=row[side]; existing=row[side+2]
+                            if existing is not None:
+                                if existing!=j+1: raise ValueError('Invalid knot order')
+                                cur=vs[existing]; j=existing
                             else:
                                 edge=bm.edges.get((cur,vs[j+1]))
                                 if not edge or not edge.is_boundary: raise ValueError('Boundary split failed')
-                                _,cur=bmesh.utils.edge_split(edge,cur,(t-prev)/(ts[j+1]-prev))
+                                factor=(t-prev)/(ts[j+1]-prev)
+                                if not 0<factor<1: raise ValueError('Invalid subdivision factor')
+                                _,cur=bmesh.utils.edge_split(edge,cur,factor)
                             out.append(cur); prev=t
                         return out
-                    # Coalesce near-identical knots before splitting.
-                    if any(y-x<1e-10 for x,y in zip(knots,knots[1:])): raise ValueError('Nearly coincident subdivision knots; use Bridge or simplify boundary')
-                    left=refine(sides[0],ta); right=refine(sides[1],tb)
+                    left=refine(sides[0],ta,0); right=refine(sides[1],tb,1)
+                    info.update(paired_gap_world=paired_gap, shared_existing_knots=sum(r[2] is not None and r[3] is not None for r in plan), near_coincident_knots=sum(r[0]!=r[1] for r in plan), inserted_source=len(plan)-len(ta), inserted_target=len(plan)-len(tb))
                     for x,y in zip(left,right): x.co=(x.co+y.co)*0.5
                     bmesh.ops.weld_verts(bm,targetmap=dict(zip(right,left)))
                     seam=left
