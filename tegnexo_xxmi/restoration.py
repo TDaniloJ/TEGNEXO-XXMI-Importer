@@ -41,7 +41,7 @@ class TEGNEXO_OT_restore(bpy.types.Operator):
         s=context.scene; c=None; bm=None
         try:
             o=mesh(context.active_object); a=self.action
-            if a in {'analyze','validate','select','relax','normals','repair'}:
+            if a in {'analyze','validate','select','relax','normals','repair','optimize'}:
                 bm=bmesh.new(); bm.from_mesh(o.data); vs=seam(bm) if a not in {'validate','repair'} else list(bm.verts)
                 if not vs: raise ValueError('No marked seam; select seam vertices manually in Edit Mode first')
                 data=stats(bm,vs)
@@ -52,10 +52,13 @@ class TEGNEXO_OT_restore(bpy.types.Operator):
                     for e in bm.edges: e.select_set(False)
                     for v in bm.verts: v.select_set(v in vs)
                     bm.to_mesh(o.data); o.data.update()
-                elif a in {'relax','normals','repair'}:
+                elif a in {'relax','normals','repair','optimize'}:
                     if o.data.shape_keys or o.modifiers: raise ValueError('Use unrigged working mesh without shape keys or modifiers')
                     c=copy_obj(context,o)
-                    if a=='relax':
+                    if a=='optimize':
+                        from .seam_opt import optimize
+                        result=optimize(bm,o,vs,s)
+                    elif a=='relax':
                         movable=[v for v in vs if v.is_manifold and not v.is_boundary]; bm.normal_update(); original={v:v.co.copy() for v in movable}; mat=o.matrix_world; inv=mat.inverted()
                         for _ in range(s.tx_restore_iterations):
                             bm.normal_update(); updates={}
@@ -68,7 +71,9 @@ class TEGNEXO_OT_restore(bpy.types.Operator):
                     elif a=='normals':
                         for f in {f for v in vs for f in v.link_faces}: f.smooth=True
                     else: bmesh.ops.recalc_face_normals(bm,faces=list(bm.faces))
-                    data={'before':data,'after':stats(bm,vs),'copy':c.name}; bm.to_mesh(c.data); c.data.update()
+                    data={'before':data,'after':stats(bm,vs),'copy':c.name};
+                    if a=='optimize': data.update(result)
+                    bm.to_mesh(c.data); c.data.update()
                 report(data)
             elif a=='materials':
                 c=copy_obj(context,o); slots=list(c.data.materials); unique=[]; mapping={}
@@ -146,8 +151,8 @@ class TEGNEXO_PT_seam(PanelBase,bpy.types.Panel):
     bl_label='Seam Optimization'; bl_idname='TEGNEXO_PT_seam'
     def draw(self,context):
         l=self.layout; s=context.scene; l.label(text='Active mesh / marked seam or selection')
-        for p in ('strength','iterations','limit'): l.prop(s,'tx_restore_'+p)
-        self.buttons(l,[('select','Select Welded Seam'),('analyze','Analyze Seam'),('relax','Adaptive Relax (Copy)'),('normals','Smooth Seam Shading (Copy)')])
+        for p in ('strength','iterations','limit','rings','flip'): l.prop(s,'tx_restore_'+p)
+        self.buttons(l,[('select','Select Welded Seam'),('analyze','Analyze Seam'),('relax','Adaptive Relax (Copy)'),('normals','Smooth Seam Shading (Copy)'),('optimize','Smart Optimize Seam (Copy)')])
 class TEGNEXO_PT_uvrestore(PanelBase,bpy.types.Panel):
     bl_label='UV & Material Recovery'; bl_idname='TEGNEXO_PT_uvrestore'
     def draw(self,context):
@@ -164,6 +169,8 @@ classes=(TEGNEXO_OT_restore,TEGNEXO_PT_seam,TEGNEXO_PT_uvrestore,TEGNEXO_PT_weig
 def register():
     for c in classes: bpy.utils.register_class(c)
     s=bpy.types.Scene; s.tx_restore_reference=bpy.props.PointerProperty(name='Reference Mesh',type=bpy.types.Object,poll=lambda self,o:o.type=='MESH'); s.tx_restore_armature=bpy.props.PointerProperty(name='Armature',type=bpy.types.Object,poll=lambda self,o:o.type=='ARMATURE'); s.tx_restore_strength=bpy.props.FloatProperty(name='Relax Strength',default=.2,min=0,max=1); s.tx_restore_iterations=bpy.props.IntProperty(name='Iterations',default=3,min=1,max=20); s.tx_restore_limit=bpy.props.FloatProperty(name='Maximum Distance (world)',default=.005,min=1e-8,precision=6)
+    s.tx_restore_rings=bpy.props.IntProperty(name='Neighborhood Rings',default=2,min=0,max=5)
+    s.tx_restore_flip=bpy.props.BoolProperty(name='Optimize Triangles (no UVs)',default=True)
 def unregister():
-    for p in ('reference','armature','strength','iterations','limit'): delattr(bpy.types.Scene,'tx_restore_'+p)
+    for p in ('reference','armature','strength','iterations','limit','rings','flip'): delattr(bpy.types.Scene,'tx_restore_'+p)
     for c in reversed(classes): bpy.utils.unregister_class(c)

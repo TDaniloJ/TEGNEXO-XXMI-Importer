@@ -47,3 +47,8 @@
 - Weight normalization, armature modifier recovery by matching group names, active mesh validation and normal recalculation.
 - Four collapsible panels; existing tools preserved.
 - Limitations: no automatic texture blending, edge flipping, bone remapping or weight backup beyond original copies; Blender runtime testing required.
+
+## v0.6.6 — Final seam optimization patch
+- Smart Optimize Seam on a copy: neighborhood relaxation projected onto original local surface, bounded world displacement and quality rejection.
+- Conservative triangle edge rotation only on meshes without UV maps; protects sharp, material and UV boundaries.
+- Before/after quality report. Blender runtime validation pending.
