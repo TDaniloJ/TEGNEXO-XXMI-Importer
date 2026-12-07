@@ -70,3 +70,8 @@
 - Registry for buffer layouts; existing 40/20/32 decoder retained.
 - Explicit diagnostics for unsupported strides and experimental profiles.
 - No new binary layouts or verified additional game support yet.
+
+## 0.8.1 — Multi-game experimental
+- Classic UV strides 8/12/20/24/28; compact 12/16/8 geometry and packed weights.
+- Compact shared index component ranges; skip empty index resources.
+- Compact normals generated, UV0 interpretation experimental, texture roles and shape keys not recovered. Static draw ranges are not a runtime INI interpreter.
