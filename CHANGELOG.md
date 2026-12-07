@@ -58,3 +58,9 @@
 - Native selected FBX/GLB export with associated armatures, no animation baking, original geometry unchanged.
 - Unity Humanoid mapping, modular runtime outfits, material conversion and evaluated performance validation remain pending.
 - Blender and Unity runtime tests required.
+
+## v0.7.1 — Smart Character Preparation
+- Conservative name/material role suggestions; preserve manual roles.
+- Link selected objects into new categorized collections without removing existing outfit links.
+- Humanoid bone-name suggestions and skeleton/outfit rig diagnostics; no bone renaming or automatic rig conversion.
+- Existing native FBX/GLB export and texture diagnostics retained. Pose/clipping and engine validation remain manual.

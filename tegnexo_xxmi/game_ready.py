@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from bpy_extras.io_utils import ExportHelper
 
-ROLES=('BODY','HAIR','EYES','OUTFIT','ACCESSORY','OTHER')
+ROLES=('BODY','FACE','HAIR','EYES','OUTFIT','ACCESSORY','OTHER')
 
 def scope(context):
     meshes=[o for o in context.selected_objects if o.type=='MESH']
@@ -87,6 +87,7 @@ class TX_PT_game_ready(bpy.types.Panel):
     def draw(self,context):
         l=self.layout; s=context.scene
         l.label(text='Select character meshes in Object Mode')
+        l.operator('tegnexo.smart_prepare'); l.operator('tegnexo.detect_roles'); l.operator('tegnexo.organize_character')
         l.prop(s,'tx_game_role'); l.operator('tegnexo.game_role'); l.operator('tegnexo.game_analyze')
         l.prop(s,'tx_game_format')
         if s.tx_game_format=='FBX': l.prop(s,'tx_game_embed')
