@@ -1,8 +1,9 @@
-bl_info={'name':'TEGNEXO XXMI Importer','author':'TEGNEXO','version':(0,7,1),'blender':(4,2,0),'location':'File > Import / View3D > Sidebar > TEGNEXO','category':'Import-Export'}
+bl_info={'name':'TEGNEXO XXMI Importer','author':'TEGNEXO','version':(0,8,0),'blender':(4,2,0),'location':'File > Import / View3D > Sidebar > TEGNEXO','category':'Import-Export'}
 import bpy, re, struct, math
 from pathlib import Path
 from . import materials, outfits, rigging, recovery, original_assets, boundaries, restoration, game_ready
 from bpy_extras.io_utils import ImportHelper
+from . import game_profiles
 
 def parse(path):
     sections={}; current=None
@@ -19,9 +20,8 @@ def plan(path):
     sections=parse(path); resources={k:fields(v) for k,v in sections.items() if k.startswith('resource')}; result=[]; warnings=[]
     for key,r in resources.items():
         if not key.endswith('position'): continue
-        if r.get('stride')!='40': warnings.append(key+': unsupported position stride '+str(r.get('stride'))); continue
         prefix=key[:-8]; uv=resources.get(prefix+'texcoord',{}); blend=resources.get(prefix+'blend',{})
-        if uv.get('stride')!='20' or blend.get('stride')!='32': warnings.append(prefix+': unsupported layout'); continue
+        if not game_profiles.detect_layout(r,uv,blend): warnings.append(prefix+': unsupported layout (position/texcoord/blend strides: '+ '/'.join(str(x.get('stride','missing')) for x in (r,uv,blend))+')'); continue
         for ik,ir in resources.items():
             if not ik.startswith(prefix) or not ir.get('format','').upper().endswith(('R32_UINT','R16_UINT')): continue
             draws=[]
@@ -48,9 +48,9 @@ def resolve_path(value):
     if not path.is_file(): raise ValueError('Select an existing INI or mod folder.')
     return path
 
-def analyze(path):
+def analyze(path,profile="AUTO"):
     jobs,warnings,res=plan(path)
-    lines=[f'TEGNEXO XXMI Importer 0.7.1 | {path.name}',f'Supported index resources: {len(jobs)}']
+    lines=[f'TEGNEXO XXMI Importer 0.8.0 | {path.name}',f'Supported index resources: {len(jobs)}',f'Game profile (user label): {game_profiles.profile_label(profile)}', 'Layout: split 40/20/32 only; game identity is not inferred.', 'Matching strides do not establish semantic compatibility.']
     for key,r in res.items():
         if 'filename' in r:
             p=path.parent/r['filename'].replace(chr(92),'/')
@@ -84,7 +84,8 @@ def load(path,context,options):
     def read(r,fmt): return list(struct.iter_unpack(fmt,(root/r['filename'].replace('\\','/')).read_bytes()))
     for prefix,ik,p,u,b,ir,draws in jobs:
         if options.component_filter and options.component_filter.lower() not in ik.lower(): continue
-        pos=read(p,'<10f'); uv=read(u,'<4B8e'); blend=read(b,'<4f4I')
+        layout=game_profiles.LAYOUTS[game_profiles.detect_layout(p,u,b)]
+        pos=read(p,layout['position_fmt']); uv=read(u,layout['texcoord_fmt']); blend=read(b,layout['blend_fmt'])
         if not len(pos)==len(uv)==len(blend): raise ValueError('Buffer length mismatch: '+prefix)
         raw=[x[0] for x in read(ir,'<I' if ir['format'].upper().endswith('R32_UINT') else '<H')]
         for label,count,start,base in draws or [(ik,len(raw),0,0)]:
@@ -95,6 +96,7 @@ def load(path,context,options):
             prepared.append((prefix,ik,label,start,base,ids,used,pos,uv,blend))
     if not prepared: raise ValueError('No matching components.')
     main=bpy.data.collections.new(path.stem+' - XXMI'); context.scene.collection.children.link(main)
+    main['tx_game_profile']=options.game_profile; main['tx_buffer_layout']='split_40_20_32'
     sections=parse(path); draw_rules,defaults=outfits.initialize(main,sections); material_cache={}; material_by_index={}
     for ik in dict.fromkeys(item[1] for item in prepared):
         maps,notes=materials.discover(sections,res,ik); warnings.extend(notes)
@@ -121,6 +123,7 @@ def load(path,context,options):
                     if not math.isfinite(w) or w<=0: continue
                     if bone not in groups: groups[bone]=obj.vertex_groups.new(name=f'Bone_{prefix.removeprefix("resource")}_{bone:03d}')
                     groups[bone].add([i],min(1.,w),'REPLACE')
+        obj['tx_game_profile']=options.game_profile; obj['tx_buffer_layout']='split_40_20_32'
         obj['index_start']=start; obj['index_count']=len(ids)
         key=(ik,label)
         if options.hide_variants and key in labels: obj.hide_set(True); obj.hide_render=True
@@ -135,6 +138,7 @@ def load(path,context,options):
 class TEGNEXO_OT_import(bpy.types.Operator,ImportHelper):
     bl_idname='import_scene.tegnexo_xxmi'; bl_label='Import XXMI Mod'; bl_options={'REGISTER','UNDO'}
     filename_ext='.ini'
+    game_profile:bpy.props.EnumProperty(name='Game profile',items=game_profiles.PROFILES,default='AUTO')
     filter_glob:bpy.props.StringProperty(default='*.ini',options={'HIDDEN'})
     textures:bpy.props.BoolProperty(name='Generate textures',default=True)
     uvs:bpy.props.BoolProperty(name='UV map',default=True)
@@ -149,7 +153,7 @@ class TEGNEXO_OT_import(bpy.types.Operator,ImportHelper):
     reuse_materials:bpy.props.BoolProperty(name='Reuse Materials',default=True)
     def execute(self,context):
         try:
-            path=resolve_path(self.filepath); diagnostic,_=analyze(path); report_text(diagnostic)
+            path=resolve_path(self.filepath); diagnostic,_=analyze(path,self.game_profile); report_text(diagnostic)
             n,w=load(path,context,self); report_text(diagnostic+'\nImported meshes: '+str(n)+'\n'+'\n'.join(w))
         except Exception as e: self.report({'ERROR'},str(e)); return {'CANCELLED'}
         for msg in w: print('TEGNEXO:',msg)
@@ -157,7 +161,7 @@ class TEGNEXO_OT_import(bpy.types.Operator,ImportHelper):
 class TEGNEXO_OT_scan(bpy.types.Operator):
     bl_idname='tegnexo.scan'; bl_label='Analyze Mod'
     def execute(self,context):
-        try: message,n=analyze(resolve_path(context.scene.tegnexo_source)); report_text(message)
+        try: message,n=analyze(resolve_path(context.scene.tegnexo_source),context.scene.tegnexo_game_profile); report_text(message)
         except Exception as e: self.report({'ERROR'},str(e)); return {'CANCELLED'}
         self.report({'WARNING'} if n else {'INFO'},f'Analysis complete: {n} warnings. See TEGNEXO Import Report in Text Editor.'); return {'FINISHED'}
 class TEGNEXO_OT_panel_import(bpy.types.Operator):
@@ -166,12 +170,14 @@ class TEGNEXO_OT_panel_import(bpy.types.Operator):
         sc=context.scene
         try: path=resolve_path(sc.tegnexo_source)
         except Exception as e: self.report({'ERROR'},str(e)); return {'CANCELLED'}
-        return bpy.ops.import_scene.tegnexo_xxmi('EXEC_DEFAULT',filepath=str(path),component_filter=sc.tegnexo_filter,pack_textures=sc.tegnexo_pack,textures=sc.tegnexo_textures,uvs=sc.tegnexo_uvs,weights=sc.tegnexo_weights,hide_variants=sc.tegnexo_hide,normal_maps=sc.tegnexo_normal_maps,light_maps=sc.tegnexo_light_maps,transparency=sc.tegnexo_transparency,emission_maps=sc.tegnexo_emission_maps,reuse_materials=sc.tegnexo_reuse_materials)
+        return bpy.ops.import_scene.tegnexo_xxmi('EXEC_DEFAULT',filepath=str(path),game_profile=sc.tegnexo_game_profile,component_filter=sc.tegnexo_filter,pack_textures=sc.tegnexo_pack,textures=sc.tegnexo_textures,uvs=sc.tegnexo_uvs,weights=sc.tegnexo_weights,hide_variants=sc.tegnexo_hide,normal_maps=sc.tegnexo_normal_maps,light_maps=sc.tegnexo_light_maps,transparency=sc.tegnexo_transparency,emission_maps=sc.tegnexo_emission_maps,reuse_materials=sc.tegnexo_reuse_materials)
 class TEGNEXO_PT_panel(bpy.types.Panel):
-    bl_label='XXMI Importer v0.7.1'; bl_idname='TEGNEXO_PT_xxmi'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='TEGNEXO'
+    bl_label='XXMI Importer v0.8.0'; bl_idname='TEGNEXO_PT_xxmi'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='TEGNEXO'
     def draw(self,context):
         l=self.layout; sc=context.scene
-        l.label(text='ZZZ / split buffers 40-20-32')
+        l.prop(sc,'tegnexo_game_profile')
+        l.label(text='Supported layout: split 40-20-32')
+        if sc.tegnexo_game_profile not in {'AUTO','ZZZ'}: l.label(text='Experimental profile / not validated',icon='ERROR')
         l.prop(sc,'tegnexo_source'); l.operator('tegnexo.scan',icon='VIEWZOOM')
         for name in ('filter','textures','uvs','weights','hide','pack'): l.prop(sc,'tegnexo_'+name)
         box=l.box(); box.label(text='Material Settings')
@@ -182,6 +188,7 @@ def menu(self,context): self.layout.operator('import_scene.tegnexo_xxmi',text='T
 classes=(TEGNEXO_OT_import,TEGNEXO_OT_scan,TEGNEXO_OT_panel_import,TEGNEXO_PT_panel)
 props={"source":lambda:bpy.props.StringProperty(name="INI or folder",subtype="FILE_PATH"),"filter":lambda:bpy.props.StringProperty(name="Component filter"),**{k:(lambda k=k:bpy.props.BoolProperty(name={"textures":"Diffuse texture","uvs":"UV map","weights":"Vertex weights","hide":"Hide repeated labels","pack":"Pack texture"}[k],default=k!="pack")) for k in ("textures","uvs","weights","hide","pack")}}
 props.update({k:(lambda k=k,v=v:bpy.props.BoolProperty(name=k.replace("_"," ").title(),default=v)) for k,v in {'normal_maps': True, 'light_maps': True, 'transparency': False, 'emission_maps': False, 'reuse_materials': True}.items()})
+props["game_profile"]=lambda:bpy.props.EnumProperty(name="Game profile",items=game_profiles.PROFILES,default="AUTO")
 from . import updater
 
 def register():

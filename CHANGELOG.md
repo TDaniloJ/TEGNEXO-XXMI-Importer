@@ -64,3 +64,9 @@
 - Link selected objects into new categorized collections without removing existing outfit links.
 - Humanoid bone-name suggestions and skeleton/outfit rig diagnostics; no bone renaming or automatic rig conversion.
 - Existing native FBX/GLB export and texture diagnostics retained. Pose/clipping and engine validation remain manual.
+
+## 0.8.0 — Multi-game foundation (alpha)
+- Game profile selector and persistent source metadata.
+- Registry for buffer layouts; existing 40/20/32 decoder retained.
+- Explicit diagnostics for unsupported strides and experimental profiles.
+- No new binary layouts or verified additional game support yet.

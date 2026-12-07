@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "tegnexo_xxmi"
-version = "0.7.1"
+version = "0.8.0"
 name = "TEGNEXO XXMI Importer"
 tagline = "Import XXMI character mods and reconstruct meshes"
 maintainer = "TEGNEXO"
