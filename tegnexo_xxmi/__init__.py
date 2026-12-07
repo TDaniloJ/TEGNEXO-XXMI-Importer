@@ -1,7 +1,7 @@
-bl_info={'name':'TEGNEXO XXMI Importer','author':'TEGNEXO','version':(0,6,6),'blender':(4,2,0),'location':'File > Import / View3D > Sidebar > TEGNEXO','category':'Import-Export'}
+bl_info={'name':'TEGNEXO XXMI Importer','author':'TEGNEXO','version':(0,7,0),'blender':(4,2,0),'location':'File > Import / View3D > Sidebar > TEGNEXO','category':'Import-Export'}
 import bpy, re, struct, math
 from pathlib import Path
-from . import materials, outfits, rigging, recovery, original_assets, boundaries, restoration
+from . import materials, outfits, rigging, recovery, original_assets, boundaries, restoration, game_ready
 from bpy_extras.io_utils import ImportHelper
 
 def parse(path):
@@ -50,7 +50,7 @@ def resolve_path(value):
 
 def analyze(path):
     jobs,warnings,res=plan(path)
-    lines=[f'TEGNEXO XXMI Importer 0.6.6 | {path.name}',f'Supported index resources: {len(jobs)}']
+    lines=[f'TEGNEXO XXMI Importer 0.7.0 | {path.name}',f'Supported index resources: {len(jobs)}']
     for key,r in res.items():
         if 'filename' in r:
             p=path.parent/r['filename'].replace(chr(92),'/')
@@ -168,7 +168,7 @@ class TEGNEXO_OT_panel_import(bpy.types.Operator):
         except Exception as e: self.report({'ERROR'},str(e)); return {'CANCELLED'}
         return bpy.ops.import_scene.tegnexo_xxmi('EXEC_DEFAULT',filepath=str(path),component_filter=sc.tegnexo_filter,pack_textures=sc.tegnexo_pack,textures=sc.tegnexo_textures,uvs=sc.tegnexo_uvs,weights=sc.tegnexo_weights,hide_variants=sc.tegnexo_hide,normal_maps=sc.tegnexo_normal_maps,light_maps=sc.tegnexo_light_maps,transparency=sc.tegnexo_transparency,emission_maps=sc.tegnexo_emission_maps,reuse_materials=sc.tegnexo_reuse_materials)
 class TEGNEXO_PT_panel(bpy.types.Panel):
-    bl_label='XXMI Importer v0.6.6'; bl_idname='TEGNEXO_PT_xxmi'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='TEGNEXO'
+    bl_label='XXMI Importer v0.7.0'; bl_idname='TEGNEXO_PT_xxmi'; bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category='TEGNEXO'
     def draw(self,context):
         l=self.layout; sc=context.scene
         l.label(text='ZZZ / split buffers 40-20-32')
@@ -195,7 +195,9 @@ def register():
     original_assets.register()
     boundaries.register()
     restoration.register()
+    game_ready.register()
 def unregister():
+    game_ready.unregister()
     restoration.unregister()
     boundaries.unregister()
     original_assets.unregister()

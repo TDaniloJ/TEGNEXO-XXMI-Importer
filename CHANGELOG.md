@@ -52,3 +52,9 @@
 - Smart Optimize Seam on a copy: neighborhood relaxation projected onto original local surface, bounded world displacement and quality rejection.
 - Conservative triangle edge rotation only on meshes without UV maps; protects sharp, material and UV boundaries.
 - Before/after quality report. Blender runtime validation pending.
+
+## v0.7.0 — Game Ready & Unity Export (alpha)
+- Selected mesh component role metadata and base geometry, skin, shape key, texture and rig diagnostics.
+- Native selected FBX/GLB export with associated armatures, no animation baking, original geometry unchanged.
+- Unity Humanoid mapping, modular runtime outfits, material conversion and evaluated performance validation remain pending.
+- Blender and Unity runtime tests required.

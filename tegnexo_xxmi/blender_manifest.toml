@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "tegnexo_xxmi"
-version = "0.6.6"
+version = "0.7.0"
 name = "TEGNEXO XXMI Importer"
 tagline = "Import XXMI character mods and reconstruct meshes"
 maintainer = "TEGNEXO"
@@ -9,4 +9,4 @@ blender_version_min = "4.2.0"
 license = ["SPDX:GPL-3.0-or-later"]
 website = "https://github.com/TDaniloJ/TEGNEXO-XXMI-Importer"
 [permissions]
-files = "Read local mod geometry and textures"
+files = "Read local mod assets and export character files"
